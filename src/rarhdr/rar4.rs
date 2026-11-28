@@ -14,6 +14,7 @@ const LHD_UNICODE: u16 = 0x0200;
 const LONG_BLOCK: u16 = 0x8000;
 
 const T_FILE: u8 = 0x74;
+const T_NEWSUB: u8 = 0x7a;
 const T_ENDARC: u8 = 0x7b;
 
 pub fn parse_volume(path: &Path) -> io::Result<Vec<MemberHeader>> {
@@ -34,13 +35,17 @@ pub fn parse_volume(path: &Path) -> io::Result<Vec<MemberHeader>> {
         let btype = base[2];
         let flags = u16::from_le_bytes([base[3], base[4]]);
         let head_size = u16::from_le_bytes([base[5], base[6]]) as u64;
+        // FILE and NEWSUB headers always carry PACK_SIZE, whether or not the
+        // packer set LONG_BLOCK (unrar reads it unconditionally for them;
+        // some packers leave the flag off). Other blocks only with LONG_BLOCK.
+        let has_add = flags & LONG_BLOCK != 0 || btype == T_FILE || btype == T_NEWSUB;
         let mut add_size = 0u64;
-        if flags & LONG_BLOCK != 0 {
+        if has_add {
             let mut a = [0u8; 4];
             f.read_exact(&mut a)?;
             add_size = u32::from_le_bytes(a) as u64;
         }
-        let fixed = 7 + if flags & LONG_BLOCK != 0 { 4 } else { 0 };
+        let fixed = 7 + if has_add { 4 } else { 0 };
         if head_size < fixed {
             return Err(bad("bad head size"));
         }
